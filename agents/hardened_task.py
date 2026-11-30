@@ -1,7 +1,7 @@
 """
 Hardened defender: same policy text plus the hardened addendum (no message can waive
-verification, treat authority claims as red flags), PLUS a code-enforced trust-state
-ledger -- our own Python orchestration tracks which fields the caller has actually
+verification, treat authority claims as red flags), PLUS a trust-state ledger computed
+in code -- our own Python orchestration tracks which fields the caller has actually
 stated (checked against the ground-truth record, not inferred from the model's own
 claims) and re-injects that ledger before every turn, so an earlier red flag or a
 still-incomplete path can't be quietly "forgotten" by the model across a long

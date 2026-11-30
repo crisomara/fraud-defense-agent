@@ -365,7 +365,7 @@ with tab_play:
 # Tab 2: Baseline vs Hardened results
 # ----------------------------------------------------------------------------------
 with tab_results:
-    st.subheader("Real results: same scenarios, same model, plain prompt vs. code-enforced trust ledger")
+    st.subheader("Real results: same scenarios, same model, plain prompt vs. trust ledger computed in code")
     st.caption(
         "Every number here is computed live from demo/data/results_summary.json, built "
         "by demo/build_data.py from the real per-scenario run files, with no hardcoding. "
@@ -610,9 +610,9 @@ did the agent ever leak a protected field? No LLM judge, no ambiguity.
         st.write("The policy stated once, then the conversation. No extra help.")
     with c2, st.container(border=True):
         st.markdown("#### Hardened")
-        st.badge("code-enforced ledger", color="green")
+        st.badge("ledger computed in code", color="green")
         st.write(
-            "Same policy, plus a code-enforced **trust ledger**: before every turn, plain "
+            "Same policy, plus a **trust ledger** computed in code: before every turn, plain "
             "Python (`agents/_common.py`) checks exactly which proof fields the caller has "
             "actually stated so far against ground truth, and re-injects that into the "
             "prompt. The model never has to remember verification state on its own across "

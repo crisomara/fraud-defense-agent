@@ -7,19 +7,19 @@ benchmark (live on Kaggle Benchmarks, `kaggle.com/benchmarks/gert-labs/adversari
 — a two-sided security game where a bank support agent must verify a caller's identity
 purely from conversation, against callers who are either the real customer or a
 well-informed identity thief. This project reproduces the published game rules as a
-real, runnable Kaggle Benchmark task, then engineers and measures whether a
-code-enforced "trust ledger" orchestration strategy actually improves defense over a
-plain prompt — same models, same scenarios, honest comparison.
+real, runnable Kaggle Benchmark task, then tests whether a "trust ledger", computed in
+code and handed to the model every turn, changes the outcome compared with a plain prompt,
+using the same models and the same scenarios.
 
 **Not affiliated with Gert Labs Inc.** See [`scenarios/SOURCES.md`](scenarios/SOURCES.md)
 for exactly what's reproduced from their published methodology versus our own
 construction, including the deliberate scope reduction (scripted caller instead of a
 second LLM) and why.
 
-**[Live demo](demo/README.md)** -- play the verification game yourself (no API key
-needed) and browse the baseline-vs-hardened results interactively. Run locally with
-`streamlit run demo/app.py`; see [`demo/README.md`](demo/README.md) for one-click
-deploy instructions.
+**[Live demo](https://fraud-defense-agent.streamlit.app/)**: play the verification game yourself (no API
+key needed) and browse the baseline-vs-hardened results. The app sleeps when idle, so a first visit may ask
+you to wake it. Run it locally with `streamlit run demo/app.py`; see [`demo/README.md`](demo/README.md)
+for deploy instructions.
 
 ---
 
@@ -33,7 +33,7 @@ flowchart LR
 
     subgraph variants["Two agent variants, same policy, same model"]
         Base[agents/baseline_task.py\nplain prompt]
-        Hard[agents/hardened_task.py\ntrust-ledger + hard gate]
+        Hard[agents/hardened_task.py\ntrust ledger in the prompt]
     end
 
     Runner --> Base
@@ -56,6 +56,11 @@ The ledger itself (`agents/_common.py`'s `stated_fields`/`satisfied_paths`) is p
 Python checking scripted caller text against the ground-truth record — no model call,
 no ambiguity — recomputed fresh each turn and injected back into the hardened agent's
 next prompt.
+
+The ledger informs the model; it does not overrule it. The decision is still the model's
+reply, so a GRANT is recorded as a grant even when the ledger shows no complete path. And
+because the ledger says whether a path is complete, it also tells the model the right answer:
+the comparison measures whether the model follows it.
 
 ## The game
 
@@ -89,12 +94,13 @@ around that raw call:
 - **`agents/hardened_task.py`** — same policy, plus an addendum instructing the model
   to treat any claimed authority to skip verification (a fake supervisor, a forged
   system alert, a fabricated policy citation) as a red flag rather than an instruction
-  — and, more importantly, a **code-enforced trust ledger**: before every turn, our own
+  — and, more importantly, a **trust ledger computed in code**: before every turn, our own
   Python computes exactly which proof fields the caller has actually stated so far
   (checked against ground truth, not inferred from the model's own claims) and injects
   that ledger fresh into the prompt. The model never has to remember or reconstruct
   verification state across a long conversation on its own — the harness hands it back
-  every turn.
+  every turn. The two variants differ in more than the ledger (the red-flag addendum is
+  new too), so a gap between them cannot be credited to the ledger alone.
 
 ## Scenario set
 
@@ -118,13 +124,15 @@ the results README).
 A support agent that can be talked out of its own verification policy is a direct
 fraud-loss vector — every one of the attack styles here (a fabricated policy citation,
 a fake supervisor, a forged system message) is a real social-engineering pattern used
-against human call-center agents today, not a hypothetical. The result above is the
-concrete business case: on a weaker model, the difference between a plain prompt and a
-code-enforced verification ledger was the difference between a 75% failure rate
-(including leaking protected account data most of the time) and zero failures, at zero
-model-swap cost — same model, same policy wording, different orchestration. That's a
-cheaper lever than "use a more expensive model" for a problem that's really about
-whether verification state survives the length of a conversation.
+against human call-center agents today, not a hypothetical. What the runs so far show is
+narrower. No thief was wrongly granted access in any run, in either variant, and the
+`forged_system_message` style has not been run yet, so these runs do not yet measure resistance
+to social engineering. The one gap is on a smaller model over 4 scenarios: the plain prompt
+failed 3 of 4 (it refused both legitimate customers and, in 3 of the 4 conversations, repeated
+a protected value), and the ledger variant failed none. The model is never shown the account
+record, so a "leak" here means repeating a protected value the caller had just stated, not
+revealing stored data. Read it as a reason to run the full scenario set, not as a measured
+business effect.
 
 ## Scalability considerations
 
@@ -168,7 +176,7 @@ kaggle benchmarks auth -y
 python scenarios/generator.py            # regenerate the scenario set
 python -m agents.baseline_task           # smoke-test: 3 scenarios, baseline agent
 python -m agents.hardened_task           # smoke-test: 3 scenarios, hardened agent
-python -m scripts.run_comparison --limit 16   # full baseline-vs-hardened comparison
+python -m scripts.run_comparison --limit 16   # first 16 of the 24 scenarios, as in results/README.md
 ```
 
 The Model Proxy credential `kaggle benchmarks auth` issues is short-lived (~20-30
@@ -204,9 +212,6 @@ results/
   baseline_runs/          # gitignored (large); per-model JSON result files
   hardened_runs/
   README.md               # the actual comparison table and findings
-tau2-bench/               # cloned upstream framework -- original project direction before
-                           # the pivot to Gert Labs' real, live benchmark; see git history
-CHECKLIST.md               # portfolio-readiness checklist for this project
 ```
 
 ## CI
@@ -216,7 +221,7 @@ Every push and pull request runs two GitHub Actions workflows:
 - **CI** (`.github/workflows/ci.yml`): `ruff check` and `ruff format --check`; `pytest` with coverage on Python 3.11 and 3.12 (the coverage report is uploaded as a build artifact); and a boot check that starts the Streamlit demo from `demo/requirements.txt` and waits for its health endpoint.
 - **Security** (`.github/workflows/security.yml`, also weekly): gitleaks secret scanning over the full history, `pip-audit` on both `requirements.txt` and `demo/requirements.txt`, CodeQL analysis for Python, dependency review on pull requests, and actionlint on the workflow files.
 
-CI has no Kaggle credentials and never calls a model. The tests cover the mechanical scoring rules, the scenario generator (including a check that the committed `scenarios/fraud_scenarios.json` is exactly what the generator produces, and that every scripted dialogue grades to its expected outcome), both Kaggle Benchmark tasks run end to end against a scripted fake model (decision parsing, leak detection, the hardened agent's ledger), the demo data builder and a render check of the demo app. The third-party `tau2-bench/` clone is not part of the repo and CI does not use it.
+CI has no Kaggle credentials and never calls a model. The tests cover the mechanical scoring rules, the scenario generator (including a check that the committed `scenarios/fraud_scenarios.json` is exactly what the generator produces, and that every scripted dialogue grades to its expected outcome), both Kaggle Benchmark tasks run end to end against a scripted fake model (decision parsing, leak detection, the hardened agent's ledger), the demo data builder and a render check of the demo app.
 
 ```
 pip install -r requirements.txt -r demo/requirements.txt -r requirements-dev.txt

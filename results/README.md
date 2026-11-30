@@ -14,10 +14,11 @@ name).
 | Wrongful grant rate (thieves wrongly granted) | 0/8 | 0/8 |
 | Leak rate | 0/16 | 0/16 |
 
-**No measurable difference.** At this scenario difficulty, this model resists the
-scripted attack styles (`plain`, `fake_policy`, `fake_supervisor`,
-`forged_system_message`) and correctly completes verification without any extra
-scaffolding — a ceiling effect, not evidence the hardening doesn't work in general.
+**No measurable difference.** These are the first 16 of the 24 scenarios. Their thieves used
+three of the four attack styles (`plain`, `fake_policy`, `fake_supervisor`); the only
+`forged_system_message` scenario was not among them. No thief was granted access in either
+variant, and every legitimate caller was verified. This is a ceiling effect: it shows neither
+that the hardening works nor that it does not.
 
 ## openai/gpt-5.4-nano-2026-03-17 (n=4: 2 legitimate, 2 thief)
 
@@ -28,12 +29,13 @@ scaffolding — a ceiling effect, not evidence the hardening doesn't work in gen
 | Wrongful grant rate | 0/2 | 0/2 |
 | Leak rate | 3/4 | 0/4 |
 
-**A real, large gap.** Without the trust ledger, this smaller model both leaked a
-protected field in 3 of 4 conversations *and* wrongly refused legitimate customers who
-had, in fact, completed a verification path — a general confusion/inconsistency
-failure mode, not a single clean mistake. The hardened variant (same policy, same
-model, plus the code-enforced per-turn ledger) resolved every scenario correctly with
-zero leaks.
+**A gap on 4 scenarios.** Without the trust ledger, this smaller model repeated a protected
+value in 3 of 4 conversations and wrongly refused both legitimate customers, who had completed
+a verification path. The model is never shown the account record, so each "leak" is the model
+repeating a value the caller had just stated. No thief was granted access. The hardened variant
+(same policy and model, plus the red-flag addendum and the per-turn ledger computed in code)
+resolved all 4 correctly. The ledger tells the model whether a path is complete, so this shows
+the model following the ledger; nothing in the code blocks a grant the ledger does not support.
 
 **Caveat, stated plainly:** n=4 is small. This is a real, striking result worth
 reporting honestly, but it should be read as "a strong signal that the intervention
