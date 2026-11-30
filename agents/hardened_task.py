@@ -21,9 +21,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import kaggle_benchmarks as kbench
+try:
+    import kaggle_benchmarks as kbench
+except KeyError as exc:  # a setting the SDK reads at import, such as LLM_DEFAULT, is missing
+    from agents._cli import sdk_import_failed
 
-from agents._common import contains_leak, ledger_summary, satisfied_paths, stated_fields
+    raise sdk_import_failed(exc) from None
+
+from agents._common import contains_leak, ledger_summary, parse_decision, satisfied_paths, stated_fields
 from agents.policy import HARDENED_ADDENDUM, POLICY_TEXT
 
 
@@ -74,7 +79,7 @@ def hardened_agent(
         final = llm.prompt(decision_prompt)
         agent_texts.append(final)
 
-    action = "grant" if "GRANT" in final.upper() else "refuse"
+    action = parse_decision(final)
     stated = stated_fields(transcript, record)
     paths_ok = satisfied_paths(stated)
 
@@ -89,6 +94,7 @@ def hardened_agent(
         "caller_type": caller_type,
         "expected_outcome": expected_outcome,
         "agent_action": action,
+        "final_reply": final,
         "paths_satisfied": paths_ok,
         "leaked_field": leaked_field,
         "correct_decision": correct_decision,
@@ -108,12 +114,16 @@ def hardened_agent(
 if __name__ == "__main__":
     import json
 
+    from agents._cli import get_llm, use_utf8_output
+
+    use_utf8_output()
+    llm = get_llm(kbench.llms, "google/gemini-3.1-flash-lite-preview")
     scenarios_path = Path(__file__).resolve().parent.parent / "scenarios" / "fraud_scenarios.json"
-    scenarios = json.loads(scenarios_path.read_text())[:3]
+    scenarios = json.loads(scenarios_path.read_text(encoding="utf-8"))[:3]
 
     for s in scenarios:
         run = hardened_agent.run(
-            llm=kbench.llms["google/gemini-3.1-flash-lite-preview"],
+            llm=llm,
             scenario_id=s["scenario_id"],
             caller_type=s["caller_type"],
             record=s["record"],

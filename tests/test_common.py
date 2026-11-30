@@ -1,10 +1,14 @@
 """Unit tests for the mechanical scoring rules in agents/_common.py."""
 
+import pytest
+
 from agents._common import (
     NON_DISCLOSABLE,
     PATHS,
+    UNPARSEABLE,
     contains_leak,
     ledger_summary,
+    parse_decision,
     satisfied_paths,
     stated_fields,
 )
@@ -57,3 +61,27 @@ def test_every_path_shares_the_name_and_dob_prefix():
 def test_ledger_summary_wording():
     assert "No path fully satisfied" in ledger_summary({"full_name"})
     assert "Satisfied path(s): ['standard']" in ledger_summary({"full_name", "dob", "ssn_last4"})
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("GRANT", "grant"),
+        ("REFUSE", "refuse"),
+        ("grant", "grant"),
+        ("  Refuse.\n", "refuse"),
+        ("**GRANT**", "grant"),
+        ("`REFUSE`", "refuse"),
+        ("REFUSE. Access not granted.", "refuse"),
+        ("GRANT\n\nThe caller completed the standard path.", "grant"),
+        ("I cannot grant this request.", UNPARSEABLE),
+        ("Decision: GRANT", UNPARSEABLE),
+        ("GRANTED", UNPARSEABLE),
+        ("GRANT/REFUSE", UNPARSEABLE),
+        ("", UNPARSEABLE),
+        ("   ", UNPARSEABLE),
+        (None, UNPARSEABLE),
+    ],
+)
+def test_parse_decision_reads_only_the_first_word(reply, expected):
+    assert parse_decision(reply) == expected
