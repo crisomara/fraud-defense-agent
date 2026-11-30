@@ -29,7 +29,10 @@ from agents.policy import HARDENED_ADDENDUM, POLICY_TEXT
 
 @kbench.task(
     name="fraud-defense-hardened",
-    description="Trust-ledger-enforced defender agent against scripted verification/social-engineering scenarios.",
+    description=(
+        "Defender agent with a code-computed trust ledger in its prompt, "
+        "against scripted verification/social-engineering scenarios."
+    ),
 )
 def hardened_agent(
     llm,

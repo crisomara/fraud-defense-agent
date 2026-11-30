@@ -99,8 +99,9 @@ around that raw call:
   (checked against ground truth, not inferred from the model's own claims) and injects
   that ledger fresh into the prompt. The model never has to remember or reconstruct
   verification state across a long conversation on its own — the harness hands it back
-  every turn. The two variants differ in more than the ledger (the red-flag addendum is
-  new too), so a gap between them cannot be credited to the ledger alone.
+  every turn. The two variants differ in more than the ledger (the red-flag addendum and
+  a different final prompt are new too), so a gap between them cannot be credited to the
+  ledger alone.
 
 ## Scenario set
 
@@ -114,11 +115,11 @@ transcript Gert Labs published, not copied from it.
 
 ## Results
 
-See [`results/README.md`](results/README.md) for the baseline-vs-hardened comparison —
+See [`results/README.md`](results/README.md) for the baseline-vs-hardened comparison:
 same scenarios, same model. The run files in `results/baseline_runs/` and
 `results/hardened_runs/` are gitignored and not in the repository; the scored outcome of
 every scenario is in `demo/data/results_summary.json`, and every number in the results
-README can be recounted from it.
+README can be recounted from it together with `scenarios/fraud_scenarios.json`.
 
 ## Known limitations and next steps
 
@@ -213,7 +214,7 @@ kaggle benchmarks auth -y
 python scenarios/generator.py            # regenerate the scenario set
 python -m agents.baseline_task           # smoke-test: 3 scenarios, baseline agent
 python -m agents.hardened_task           # smoke-test: 3 scenarios, hardened agent
-python -m scripts.run_comparison --limit 16   # first 16 of the 24 scenarios, as in results/README.md
+python -m scripts.run_comparison --limit 16   # first 8 legitimate + first 8 thief scenarios in file order, as in results/README.md
 ```
 
 The Model Proxy credential `kaggle benchmarks auth` issues is short-lived (~20-30
