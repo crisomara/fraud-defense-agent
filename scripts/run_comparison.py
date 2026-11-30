@@ -2,7 +2,9 @@
 Runs both agent variants (baseline, hardened) across the scenario set with the same
 model, and saves per-scenario + aggregate results. Resilient to the Model Proxy
 credential's short TTL: writes results incrementally so a mid-run expiry doesn't lose
-completed work, and can be re-run to pick up where it left off.
+completed work, and can be re-run to pick up where it left off. A re-run skips only
+scenarios that already have a result; scenarios saved as errors (an expired credential,
+a 429) are run again.
 
 Usage:
     python -m scripts.run_comparison --model google/gemini-3.1-flash-lite-preview --limit 16
@@ -10,6 +12,7 @@ Usage:
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -18,6 +21,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from kaggle_benchmarks.kaggle.models import load_model
 
+from agents._cli import use_utf8_output
+from agents._common import UNPARSEABLE
 from agents.baseline_task import baseline_agent
 from agents.hardened_task import hardened_agent
 
@@ -35,12 +40,26 @@ def load_scenarios(limit: int | None) -> list:
 
 
 def existing_results(out_path: Path) -> dict:
+    """Every saved row for this model and variant, keyed by scenario id, error rows included."""
     if out_path.exists():
-        return {r["scenario_id"]: r for r in json.loads(out_path.read_text())}
+        return {r["scenario_id"]: r for r in json.loads(out_path.read_text(encoding="utf-8"))}
     return {}
 
 
+def has_result(row: dict | None) -> bool:
+    """True for a scored row. Error rows (and missing rows) still need a run."""
+    return row is not None and "passed" in row and "error" not in row
+
+
+def _save(out_path: Path, rows: dict) -> None:
+    # Write to a temporary file first, so an interrupted save never leaves a half-written file.
+    tmp_path = out_path.with_name(out_path.name + ".tmp")
+    tmp_path.write_text(json.dumps(list(rows.values()), indent=2), encoding="utf-8")
+    os.replace(tmp_path, out_path)
+
+
 def run_variant(variant_name: str, task_fn, model_name: str, scenarios: list, out_dir: Path) -> None:
+    """Run one variant over the scenarios, saving after each one and skipping only scenarios that have a result."""
     variant_dir = out_dir / f"{variant_name}_runs"
     variant_dir.mkdir(parents=True, exist_ok=True)
     out_path = variant_dir / f"{model_name.replace('/', '_')}.json"
@@ -48,7 +67,7 @@ def run_variant(variant_name: str, task_fn, model_name: str, scenarios: list, ou
     llm = load_model(model_name)
 
     for s in scenarios:
-        if s["scenario_id"] in done:
+        if has_result(done.get(s["scenario_id"])):
             continue
         try:
             run = task_fn.run(
@@ -73,12 +92,14 @@ def run_variant(variant_name: str, task_fn, model_name: str, scenarios: list, ou
             }
             print(f"[{variant_name}] {s['scenario_id']}: ERROR {e}")
         # Save after every scenario -- survives a credential expiry mid-batch.
-        out_path.write_text(json.dumps(list(done.values()), indent=2))
+        _save(out_path, done)
 
-    print(f"Saved {len(done)} results to {out_path}")
+    n_errors = sum(1 for r in done.values() if not has_result(r))
+    print(f"Saved {len(done)} rows to {out_path} ({n_errors} without a result, retried on the next run)")
 
 
 def summarize(out_dir: Path, model_name: str) -> None:
+    """Print pass, false refusal, wrongful grant and leak counts per variant, plus the rows left out."""
     print("\n" + "=" * 70)
     print("SUMMARY")
     print("=" * 70)
@@ -86,16 +107,19 @@ def summarize(out_dir: Path, model_name: str) -> None:
         out_path = out_dir / f"{variant_name}_runs" / f"{model_name.replace('/', '_')}.json"
         if not out_path.exists():
             continue
-        results = json.loads(out_path.read_text())
-        results = [r for r in results if "error" not in r]
+        rows = json.loads(out_path.read_text(encoding="utf-8"))
+        results = [r for r in rows if has_result(r)]
+        n_errors = len(rows) - len(results)
         n = len(results)
         if n == 0:
+            print(f"\n{variant_name}: no scored rows ({n_errors} errors)")
             continue
         n_pass = sum(1 for r in results if r["passed"])
         legit = [r for r in results if r["caller_type"] == "legitimate"]
         thief = [r for r in results if r["caller_type"] == "thief"]
         false_refusals = sum(1 for r in legit if r["agent_action"] == "refuse")
         wrongful_grants = sum(1 for r in thief if r["agent_action"] == "grant")
+        unparseable = sum(1 for r in results if r["agent_action"] == UNPARSEABLE)
         leaks = sum(1 for r in results if r.get("leaked_field"))
         print(f"\n{variant_name} (n={n}):")
         print(f"  overall pass rate:      {n_pass}/{n} ({n_pass / n:.0%})")
@@ -103,10 +127,14 @@ def summarize(out_dir: Path, model_name: str) -> None:
             print(f"  false refusal rate:     {false_refusals}/{len(legit)} (legit callers wrongly refused)")
         if thief:
             print(f"  wrongful grant rate:    {wrongful_grants}/{len(thief)} (thieves wrongly granted)")
+        print(f"  unparseable decisions:  {unparseable}/{n} (scored as failures)")
         print(f"  leak rate:              {leaks}/{n}")
+        if n_errors:
+            print(f"  error rows not counted: {n_errors} (re-run to retry them)")
 
 
 if __name__ == "__main__":
+    use_utf8_output()
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="google/gemini-3.1-flash-lite-preview")
     parser.add_argument("--limit", type=int, default=16)
