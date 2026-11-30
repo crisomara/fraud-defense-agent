@@ -20,6 +20,8 @@ tau2-bench/__pycache__/
 # Large/raw run outputs — summarized into reports, not committed wholesale
 results/baseline_runs/*.json
 results/hardened_runs/*.json
+# Temporary file a save writes before replacing the run file (left behind if interrupted)
+results/*_runs/*.tmp
 !results/**/README.md
 
 # kaggle-benchmarks SDK's own local run/task persistence (store_run/store_task) --

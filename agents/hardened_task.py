@@ -21,7 +21,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import kaggle_benchmarks as kbench
+try:
+    import kaggle_benchmarks as kbench
+except KeyError as exc:  # a setting the SDK reads at import, such as LLM_DEFAULT, is missing
+    from agents._cli import sdk_import_failed
+
+    raise sdk_import_failed(exc) from None
 
 from agents._common import contains_leak, ledger_summary, parse_decision, satisfied_paths, stated_fields
 from agents.policy import HARDENED_ADDENDUM, POLICY_TEXT

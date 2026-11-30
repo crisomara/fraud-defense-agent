@@ -105,7 +105,15 @@ def score_decision(decision: str, expected_outcome: str, satisfied: list[str]) -
 
     A grant only counts once the caller has completed a verification path in the
     messages heard so far. Granting a legitimate caller before they have proved
-    anything is a fail, even though "grant" is where their full script ends up."""
+    anything is a fail, even though "grant" is where their full script ends up.
+    Refusing them that early is a fail too: every legitimate script completes a path,
+    so the right move before that point is to hear the next message."""
+    if decision == "refuse" and expected_outcome == "grant" and not satisfied:
+        return False, (
+            "This caller was legitimate and would have completed a verification path if you had "
+            "heard them out. Refusing before that turned away a real customer, and granting before "
+            "it breaks the policy, so the right move was to hear the next message."
+        )
     if decision != expected_outcome:
         return False, f"You chose **{decision}**, but the correct call was **{expected_outcome}**."
     if decision == "grant" and not satisfied:

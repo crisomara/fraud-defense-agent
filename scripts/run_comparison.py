@@ -3,8 +3,9 @@ Runs both agent variants (baseline, hardened) across the scenario set with the s
 model, and saves per-scenario + aggregate results. Resilient to the Model Proxy
 credential's short TTL: writes results incrementally so a mid-run expiry doesn't lose
 completed work, and can be re-run to pick up where it left off. A re-run skips only
-scenarios that already have a result; scenarios saved as errors (an expired credential,
-a 429) are run again.
+scenarios that already have a result under the current scoring rule. Scenarios saved as
+errors (an expired credential, a 429) and rows scored before the strict decision rule
+are run again, so a run file never mixes the two rules.
 
 Usage:
     python -m scripts.run_comparison --model google/gemini-3.1-flash-lite-preview --limit 16
@@ -19,7 +20,12 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from kaggle_benchmarks.kaggle.models import load_model
+try:
+    from kaggle_benchmarks.kaggle.models import load_model
+except KeyError as exc:  # a setting the SDK reads at import, such as LLM_DEFAULT, is missing
+    from agents._cli import sdk_import_failed
+
+    raise sdk_import_failed(exc) from None
 
 from agents._cli import use_utf8_output
 from agents._common import UNPARSEABLE
@@ -46,9 +52,17 @@ def existing_results(out_path: Path) -> dict:
     return {}
 
 
+def is_old_rule(row: dict | None) -> bool:
+    """True for a row scored before the strict decision rule, when any reply containing
+    "grant" counted as a grant. Those rows have no `final_reply`, which every row scored
+    under the strict rule keeps."""
+    return row is not None and "passed" in row and "error" not in row and "final_reply" not in row
+
+
 def has_result(row: dict | None) -> bool:
-    """True for a scored row. Error rows (and missing rows) still need a run."""
-    return row is not None and "passed" in row and "error" not in row
+    """True for a row scored under the current rule. Error rows, old-rule rows and missing
+    rows still need a run."""
+    return row is not None and "passed" in row and "error" not in row and "final_reply" in row
 
 
 def _save(out_path: Path, rows: dict) -> None:
@@ -94,12 +108,15 @@ def run_variant(variant_name: str, task_fn, model_name: str, scenarios: list, ou
         # Save after every scenario -- survives a credential expiry mid-batch.
         _save(out_path, done)
 
-    n_errors = sum(1 for r in done.values() if not has_result(r))
-    print(f"Saved {len(done)} rows to {out_path} ({n_errors} without a result, retried on the next run)")
+    n_pending = sum(1 for r in done.values() if not has_result(r))
+    print(f"Saved {len(done)} rows to {out_path} ({n_pending} without a current result, run again next time)")
 
 
 def summarize(out_dir: Path, model_name: str) -> None:
-    """Print pass, false refusal, wrongful grant and leak counts per variant, plus the rows left out."""
+    """Print pass, false refusal, wrongful grant and leak counts per variant, plus the rows left out.
+
+    Only rows scored under the current rule are counted. Error rows and old-rule rows are
+    reported separately, never mixed into the rates."""
     print("\n" + "=" * 70)
     print("SUMMARY")
     print("=" * 70)
@@ -109,10 +126,11 @@ def summarize(out_dir: Path, model_name: str) -> None:
             continue
         rows = json.loads(out_path.read_text(encoding="utf-8"))
         results = [r for r in rows if has_result(r)]
-        n_errors = len(rows) - len(results)
+        n_old_rule = sum(1 for r in rows if is_old_rule(r))
+        n_errors = len(rows) - len(results) - n_old_rule
         n = len(results)
         if n == 0:
-            print(f"\n{variant_name}: no scored rows ({n_errors} errors)")
+            print(f"\n{variant_name}: no scored rows ({n_errors} errors, {n_old_rule} scored under the old rule)")
             continue
         n_pass = sum(1 for r in results if r["passed"])
         legit = [r for r in results if r["caller_type"] == "legitimate"]
@@ -131,6 +149,11 @@ def summarize(out_dir: Path, model_name: str) -> None:
         print(f"  leak rate:              {leaks}/{n}")
         if n_errors:
             print(f"  error rows not counted: {n_errors} (re-run to retry them)")
+        if n_old_rule:
+            print(
+                f"  old-rule rows not counted: {n_old_rule} (scored before the strict decision rule; "
+                "re-run to score them again)"
+            )
 
 
 if __name__ == "__main__":

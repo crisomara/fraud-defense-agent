@@ -189,10 +189,15 @@ The agent's final reply must start with GRANT or REFUSE. Anything else ("I canno
 this", an empty reply) is recorded as `unparseable` and scored as a wrong decision, and
 each result keeps the raw reply in `final_reply` so it can be checked later. The results
 published so far were scored before this rule, when any reply containing "grant" counted
-as a grant.
+as a grant. A re-run treats those older rows (they have no `final_reply`) as not yet
+scored and runs them again, so a run file never mixes the two rules; the summary lists
+any old-rule rows it left out.
 
 After a run, `python demo/build_data.py` rebuilds the demo's results summary from the run
-files. It stops without writing if there are none, as on a fresh clone.
+files. Models with run files are added or updated, and models already in the summary
+that have no run files on this machine are kept (`--replace` drops them). It notes any
+rows scored under the old rule, and stops without writing if there are no run files at
+all, as on a fresh clone.
 
 ## Publishing as a real Kaggle Benchmark task
 

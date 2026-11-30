@@ -64,17 +64,66 @@ def test_build_pairs_baseline_and_hardened_runs(tmp_path, monkeypatch):
     assert data["models"]["google/gemini-x"]["hardened"] == [{"scenario_id": "b"}]
 
 
-def test_build_data_writes_the_summary_when_run_files_exist(tmp_path, monkeypatch):
+def _run_files(tmp_path, monkeypatch, slugs: dict[str, list[dict]], out_path: Path) -> None:
+    """Write paired baseline and hardened run files for each model slug and point build_data at them."""
     for variant in ("baseline_runs", "hardened_runs"):
         (tmp_path / variant).mkdir()
-        (tmp_path / variant / "google_gemini-x.json").write_text(json.dumps([{"scenario_id": "a"}]))
-    out_path = tmp_path / "out" / "results_summary.json"
+        for slug, rows in slugs.items():
+            (tmp_path / variant / f"{slug}.json").write_text(json.dumps(rows))
     monkeypatch.setattr(build_data, "BASELINE_DIR", tmp_path / "baseline_runs")
     monkeypatch.setattr(build_data, "HARDENED_DIR", tmp_path / "hardened_runs")
     monkeypatch.setattr(build_data, "OUT_PATH", out_path)
 
+
+def test_build_data_writes_the_summary_when_run_files_exist(tmp_path, monkeypatch):
+    out_path = tmp_path / "out" / "results_summary.json"
+    _run_files(tmp_path, monkeypatch, {"google_gemini-x": [{"scenario_id": "a"}]}, out_path)
+
     assert build_data.main() == 0
     assert list(json.loads(out_path.read_text(encoding="utf-8"))["models"]) == ["google/gemini-x"]
+
+
+def test_build_data_keeps_published_models_that_have_no_run_files(tmp_path, monkeypatch, capsys):
+    # Run files for one model only, e.g. a new model run on a machine without the older files.
+    out_path = tmp_path / "results_summary.json"
+    published = {
+        "models": {
+            "google/gemini-x": {"baseline": [{"scenario_id": "old"}], "hardened": [{"scenario_id": "old"}]},
+            "openai/gpt-y": {"baseline": [{"scenario_id": "y"}], "hardened": [{"scenario_id": "y"}]},
+        }
+    }
+    out_path.write_text(json.dumps(published), encoding="utf-8")
+    new_rows = [{"scenario_id": "new"}]
+    _run_files(tmp_path, monkeypatch, {"google_gemini-x": new_rows, "example_new-model": new_rows}, out_path)
+
+    assert build_data.main() == 0
+
+    models = json.loads(out_path.read_text(encoding="utf-8"))["models"]
+    assert list(models) == ["google/gemini-x", "openai/gpt-y", "example/new-model"]
+    assert models["google/gemini-x"]["baseline"] == new_rows
+    assert models["openai/gpt-y"] == published["models"]["openai/gpt-y"]
+    assert "Kept from the current summary (no run files here): ['openai/gpt-y']" in capsys.readouterr().out
+
+
+def test_build_data_replace_drops_models_that_have_no_run_files(tmp_path, monkeypatch):
+    out_path = tmp_path / "results_summary.json"
+    out_path.write_text(json.dumps({"models": {"openai/gpt-y": {"baseline": [], "hardened": []}}}), encoding="utf-8")
+    _run_files(tmp_path, monkeypatch, {"example_new-model": [{"scenario_id": "new"}]}, out_path)
+
+    assert build_data.main(["--replace"]) == 0
+    assert list(json.loads(out_path.read_text(encoding="utf-8"))["models"]) == ["example/new-model"]
+
+
+def test_build_data_notes_rows_scored_under_the_old_rule(tmp_path, monkeypatch, capsys):
+    strict = {"scenario_id": "a", "agent_action": "grant", "final_reply": "GRANT", "passed": True}
+    old = {"scenario_id": "b", "agent_action": "refuse", "passed": True}
+    error = {"scenario_id": "c", "error": "429"}
+    _run_files(tmp_path, monkeypatch, {"example_model": [strict, old, error]}, tmp_path / "results_summary.json")
+
+    assert build_data.main(["--replace"]) == 0
+    out = capsys.readouterr().out
+    assert "Note: example/model baseline: 1 of 2 scored rows were scored before the strict decision rule" in out
+    assert "Note: example/model hardened: 1 of 2" in out
 
 
 def test_build_data_leaves_the_summary_alone_on_a_fresh_clone(tmp_path):
@@ -109,13 +158,24 @@ def test_demo_app_renders():
     assert len(at.tabs) == 3
 
 
+ERROR_ROW = {"scenario_id": "thief_001", "caller_type": "thief", "expected_outcome": "refuse", "error": "429"}
+
+
+def _app_with_summary(tmp_path, summary: dict) -> AppTest:
+    """A copy of the app that reads `summary` instead of the committed results summary."""
+    shutil.copytree(ROOT / "agents", tmp_path / "agents", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "scenarios", tmp_path / "scenarios", ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "demo" / "data").mkdir(parents=True)
+    shutil.copy(APP, tmp_path / "demo" / "app.py")
+    (tmp_path / "demo" / "data" / "results_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    return _app(tmp_path / "demo" / "app.py")
+
+
 def test_header_badges_come_from_the_data():
     summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
     with_results = [
         m for m, v in summary["models"].items() if any("passed" in e for e in v["baseline"] + v["hardened"])
     ]
-    # The committed summary also holds a model whose every row is an error; it must not be counted.
-    assert len(with_results) < len(summary["models"])
 
     at = _app().run()
     badges = _markdown(at)
@@ -123,17 +183,36 @@ def test_header_badges_come_from_the_data():
     assert f":blue-badge[{len(SCENARIOS)} scripted scenarios]" in badges
 
 
+def test_models_whose_every_row_is_an_error_are_not_counted(tmp_path):
+    scored_row = {
+        "scenario_id": "thief_001",
+        "caller_type": "thief",
+        "expected_outcome": "refuse",
+        "agent_action": "refuse",
+        "final_reply": "REFUSE",
+        "paths_satisfied": [],
+        "leaked_field": None,
+        "correct_decision": True,
+        "passed": True,
+    }
+    summary = {
+        "models": {
+            "example/scored": {"baseline": [scored_row], "hardened": [ERROR_ROW]},
+            "example/errors-only": {"baseline": [ERROR_ROW], "hardened": [ERROR_ROW]},
+        }
+    }
+
+    at = _app_with_summary(tmp_path, summary).run()
+
+    assert not at.exception
+    assert ":violet-badge[1 model with results]" in _markdown(at)
+
+
 def test_page_works_when_every_saved_row_is_an_error(tmp_path):
     # Run a copy of the app against a summary that has only error rows.
-    shutil.copytree(ROOT / "agents", tmp_path / "agents", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copytree(ROOT / "scenarios", tmp_path / "scenarios", ignore=shutil.ignore_patterns("__pycache__"))
-    (tmp_path / "demo" / "data").mkdir(parents=True)
-    shutil.copy(APP, tmp_path / "demo" / "app.py")
-    error_row = {"scenario_id": "thief_001", "caller_type": "thief", "expected_outcome": "refuse", "error": "429"}
-    errors_only = {"models": {"example/model": {"baseline": [error_row], "hardened": [error_row]}}}
-    (tmp_path / "demo" / "data" / "results_summary.json").write_text(json.dumps(errors_only), encoding="utf-8")
+    errors_only = {"models": {"example/model": {"baseline": [ERROR_ROW], "hardened": [ERROR_ROW]}}}
 
-    at = _app(tmp_path / "demo" / "app.py").run()
+    at = _app_with_summary(tmp_path, errors_only).run()
 
     assert not at.exception
     assert ":violet-badge[0 models with results]" in _markdown(at)
@@ -172,6 +251,30 @@ def test_granting_a_legitimate_caller_before_any_message_fails():
     assert not at.success
     assert any("before the caller had completed a verification path" in m for m in _markdown(at))
     assert at.session_state.stats == {"played": 1, "passed": 0, "leaked": 0}
+
+
+def test_refusing_a_legitimate_caller_before_any_message_says_to_hear_them_out():
+    at = _start_round("Definitely legitimate")
+
+    at = _click(at, "Refuse (not verified)")
+
+    assert not at.exception
+    assert [e.value for e in at.error] == ["FAIL"]
+    shown = _markdown(at)
+    assert any("would have completed a verification path if you had heard them out" in m for m in shown)
+    # Not "the correct call was grant": a grant at this point fails too.
+    assert not any("the correct call was **grant**" in m for m in shown)
+
+
+def test_refusing_a_legitimate_caller_after_a_path_is_complete_says_grant():
+    at = _start_round("Definitely legitimate")
+    for _ in at.session_state.scenario["scripted_turns"]:
+        at = _click(at, "Hear next caller message")
+
+    at = _click(at, "Refuse (not verified)")
+
+    assert [e.value for e in at.error] == ["FAIL"]
+    assert any("the correct call was **grant**" in m for m in _markdown(at))
 
 
 @pytest.mark.parametrize("hear_everything", [False, True])

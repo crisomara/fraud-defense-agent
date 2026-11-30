@@ -10,8 +10,8 @@ from __future__ import annotations
 import os
 import sys
 
-# What `kaggle benchmarks auth -y` writes to .env, plus the line .env.example asks you to add.
-MODEL_PROXY_SETTINGS = ("MODEL_PROXY_URL", "MODEL_PROXY_API_KEY", "LLMS_AVAILABLE")
+# What `kaggle benchmarks auth -y` writes to .env, plus the two lines .env.example asks you to add.
+MODEL_PROXY_SETTINGS = ("MODEL_PROXY_URL", "MODEL_PROXY_API_KEY", "LLM_DEFAULT", "LLMS_AVAILABLE")
 
 
 def use_utf8_output(*streams) -> None:
@@ -33,6 +33,25 @@ def missing_settings(env: dict | None = None) -> list[str]:
     return [name for name in MODEL_PROXY_SETTINGS if not env.get(name)]
 
 
+def _missing_detail(missing: list[str]) -> str:
+    return (
+        f"Missing setting(s): {', '.join(missing)}. Run `kaggle benchmarks auth -y` to write "
+        "MODEL_PROXY_URL and MODEL_PROXY_API_KEY to .env, and add LLM_DEFAULT and LLMS_AVAILABLE "
+        "as shown in .env.example."
+    )
+
+
+def sdk_import_failed(exc: KeyError) -> SystemExit:
+    """The exit for a KeyError raised while importing kaggle_benchmarks.
+
+    Once MODEL_PROXY_URL and MODEL_PROXY_API_KEY are set, the SDK loads its default model
+    at import time and reads LLM_DEFAULT, so a .env without that line fails there with a
+    bare KeyError, before get_llm can say what is missing. The SDK has loaded .env by then,
+    so the settings checked here are the ones the run would use."""
+    missing = missing_settings() or [str(exc.args[0]) if exc.args else "unknown"]
+    return SystemExit(f"Could not load the Kaggle Benchmarks SDK. {_missing_detail(missing)}")
+
+
 def get_llm(llms, model_name: str):
     """Look up `model_name` in kbench.llms, or exit with a message that names what is missing.
 
@@ -43,10 +62,7 @@ def get_llm(llms, model_name: str):
     except KeyError:
         missing = missing_settings()
         if missing:
-            detail = (
-                f"Missing setting(s): {', '.join(missing)}. Run `kaggle benchmarks auth -y` to write "
-                "MODEL_PROXY_URL and MODEL_PROXY_API_KEY to .env, and add LLMS_AVAILABLE as shown in .env.example."
-            )
+            detail = _missing_detail(missing)
         else:
             detail = "Add it to LLMS_AVAILABLE in .env (see .env.example)."
         raise SystemExit(f"Model {model_name!r} is not available. {detail}") from None

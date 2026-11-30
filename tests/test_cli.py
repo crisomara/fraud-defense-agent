@@ -1,11 +1,16 @@
 """Tests for the command-line helpers in agents/_cli.py. Nothing here calls a model."""
 
 import io
+import os
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from agents import _cli
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_use_utf8_output_lets_a_cp1252_stream_print_the_sdk_symbols(monkeypatch):
@@ -49,3 +54,27 @@ def test_get_llm_points_at_llms_available_when_settings_exist(monkeypatch):
 def test_get_llm_returns_an_available_model():
     model = object()
     assert _cli.get_llm({"example/model": model}, "example/model") is model
+
+
+@pytest.mark.parametrize("module", ["agents.baseline_task", "agents.hardened_task", "scripts.run_comparison"])
+def test_entry_points_name_a_missing_llm_default(tmp_path, module):
+    # With the proxy settings present, the real SDK reads os.environ["LLM_DEFAULT"] at
+    # import time. A stand-in package does the same, so this never depends on a local .env.
+    fake_sdk = tmp_path / "kaggle_benchmarks"
+    fake_sdk.mkdir()
+    (fake_sdk / "__init__.py").write_text('import os\n\nos.environ["LLM_DEFAULT"]\n', encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in _cli.MODEL_PROXY_SETTINGS}
+    env.update(
+        PYTHONPATH=str(tmp_path),
+        MODEL_PROXY_URL="http://127.0.0.1:9",
+        MODEL_PROXY_API_KEY="dummy",
+        LLMS_AVAILABLE="example/model",
+    )
+
+    proc = subprocess.run(
+        [sys.executable, "-m", module], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120
+    )
+
+    assert proc.returncode == 1
+    assert "Missing setting(s): LLM_DEFAULT." in proc.stderr
+    assert "Traceback" not in proc.stderr
