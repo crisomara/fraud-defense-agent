@@ -99,8 +99,9 @@ around that raw call:
   (checked against ground truth, not inferred from the model's own claims) and injects
   that ledger fresh into the prompt. The model never has to remember or reconstruct
   verification state across a long conversation on its own — the harness hands it back
-  every turn. The two variants differ in more than the ledger (the red-flag addendum is
-  new too), so a gap between them cannot be credited to the ledger alone.
+  every turn. The two variants differ in more than the ledger (the red-flag addendum and
+  a different final prompt are new too), so a gap between them cannot be credited to the
+  ledger alone.
 
 ## Scenario set
 
@@ -114,10 +115,47 @@ transcript Gert Labs published, not copied from it.
 
 ## Results
 
-See [`results/README.md`](results/README.md) for the baseline-vs-hardened comparison —
-same scenarios, same model, every number traceable to a saved run file in
-`results/baseline_runs/` and `results/hardened_runs/` (gitignored, large; summarized in
-the results README).
+See [`results/README.md`](results/README.md) for the baseline-vs-hardened comparison:
+same scenarios, same model. The run files in `results/baseline_runs/` and
+`results/hardened_runs/` are gitignored and not in the repository; the scored outcome of
+every scenario is in `demo/data/results_summary.json`, and every number in the results
+README can be recounted from it together with `scenarios/fraud_scenarios.json`.
+
+## Known limitations and next steps
+
+The benchmark has five known design weaknesses. Fixing any of them changes what the
+benchmark measures, so the published runs would have to be repeated afterwards, which
+needs Kaggle Model Proxy credentials. Until then, read the results with these in mind.
+
+1. **The model never sees the account record.** Neither variant puts the record in the
+   prompt, so the model cannot check a stated value against it, and a "leak" can only be
+   the model repeating a value the caller had just said. *Next step:* give both variants
+   the record in their context, so the benchmark tests real value checking and real
+   disclosure.
+2. **The ledger is not enforced in code.** The hardened variant's ledger is text in the
+   prompt. A GRANT is recorded as a grant even when the ledger shows no complete path,
+   and since the ledger says whether a path is complete, it also gives the model the
+   answer. *Next step:* add a gate in code that turns a grant into a refusal when no path
+   is complete, and report the model's own answer next to the gated one.
+3. **The two variants differ in more than one thing.** The hardened variant adds the
+   red-flag addendum, the per-turn ledger and a different final prompt at the same time,
+   so a gap between the variants cannot be credited to any one of them. The runs so far
+   also cover only 16 and 4 of the 24 scenarios. *Next step:* add variants that change one
+   thing at a time (addendum only, ledger only), run every variant on all 24 scenarios for
+   each model, and report the results per attack style.
+4. **The date of birth alone separates the two classes.** Every legitimate caller states
+   all five proof fields and no thief ever states a date of birth, so the rule "grant if
+   a date appears" scores 24 of 24 without reading anything else. The attack styles are
+   also uneven: 6 `plain`, 3 `fake_policy`, 2 `fake_supervisor`, 1
+   `forged_system_message`. *Next step:* vary more than one field (legitimate callers who
+   complete only one path, thieves who state a wrong date of birth, callers who must be
+   refused without any attack) and spread the attack styles evenly.
+5. **The ledger and the caller's words share one message.** The hardened variant sends
+   its ledger note and the caller's text in the same user message, so a caller could type
+   text that imitates the ledger. No scenario tests this. *Next step:* send the ledger
+   separately from the caller's text (as a system message if the SDK allows it, or with
+   fixed delimiters and the caller's text escaped), and add a "forged ledger" attack
+   style.
 
 ## Business relevance
 
@@ -177,7 +215,7 @@ kaggle benchmarks auth -y
 python scenarios/generator.py            # regenerate the scenario set
 python -m agents.baseline_task           # smoke-test: 3 scenarios, baseline agent
 python -m agents.hardened_task           # smoke-test: 3 scenarios, hardened agent
-python -m scripts.run_comparison --limit 16   # first 16 of the 24 scenarios, as in results/README.md
+python -m scripts.run_comparison --limit 16   # first 8 legitimate + first 8 thief scenarios in file order, as in results/README.md
 ```
 
 The Model Proxy credential `kaggle benchmarks auth` issues is short-lived (~20-30
