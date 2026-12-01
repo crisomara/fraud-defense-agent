@@ -12,4 +12,5 @@ ignore = ["E501"]
 [lint.per-file-ignores]
 # These entrypoints put the repo root on sys.path before importing project modules.
 "demo/app.py" = ["E402"]
+"demo/build_data.py" = ["E402"]
 "scripts/run_comparison.py" = ["E402"]

@@ -13,6 +13,9 @@ import sys
 # What `kaggle benchmarks auth -y` writes to .env, plus the two lines .env.example asks you to add.
 MODEL_PROXY_SETTINGS = ("MODEL_PROXY_URL", "MODEL_PROXY_API_KEY", "LLM_DEFAULT", "LLMS_AVAILABLE")
 
+# The model the published runs used, for when LLM_DEFAULT is not set (see default_model).
+FALLBACK_MODEL = "google/gemini-3.1-flash-lite-preview"
+
 
 def use_utf8_output(*streams) -> None:
     """Make stdout and stderr (or the given streams) write UTF-8.
@@ -52,6 +55,21 @@ def sdk_import_failed(exc: KeyError) -> SystemExit:
     return SystemExit(f"Could not load the Kaggle Benchmarks SDK. {_missing_detail(missing)}")
 
 
+def _unavailable_detail() -> str:
+    """What to fix when a model cannot be loaded: the missing settings, or LLMS_AVAILABLE."""
+    missing = missing_settings()
+    if missing:
+        return _missing_detail(missing)
+    return "Add it to LLMS_AVAILABLE in .env (see .env.example)."
+
+
+def default_model() -> str:
+    """The model the entry points use when none is given: LLM_DEFAULT, else FALLBACK_MODEL.
+
+    Call it after importing kaggle_benchmarks, which loads .env into the environment."""
+    return os.environ.get("LLM_DEFAULT") or FALLBACK_MODEL
+
+
 def get_llm(llms, model_name: str):
     """Look up `model_name` in kbench.llms, or exit with a message that names what is missing.
 
@@ -60,9 +78,18 @@ def get_llm(llms, model_name: str):
     try:
         return llms[model_name]
     except KeyError:
-        missing = missing_settings()
-        if missing:
-            detail = _missing_detail(missing)
-        else:
-            detail = "Add it to LLMS_AVAILABLE in .env (see .env.example)."
-        raise SystemExit(f"Model {model_name!r} is not available. {detail}") from None
+        raise SystemExit(f"Model {model_name!r} is not available. {_unavailable_detail()}") from None
+
+
+def load_model_or_exit(load_model, model_name: str):
+    """Call the SDK's `load_model(model_name)`, or exit with a message that names what is missing.
+
+    The batch runner loads its model this way. The SDK does not document the error it
+    raises for an unknown or unavailable model, so any exception becomes the same message
+    get_llm gives, with the SDK's own error kept in it."""
+    try:
+        return load_model(model_name)
+    except Exception as exc:  # noqa: BLE001 - turned into a readable exit, the SDK's message is kept
+        raise SystemExit(
+            f"Could not load model {model_name!r} ({type(exc).__name__}: {exc}). {_unavailable_detail()}"
+        ) from None

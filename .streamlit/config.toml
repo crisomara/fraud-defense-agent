@@ -1,10 +1,21 @@
 [theme]
 base = "light"
-primaryColor = "#2a78d6"
+# White on primaryColor is 5.94:1 and primaryColor on the page 5.79:1 (WCAG AA needs 4.5:1).
+primaryColor = "#1f63b8"
 backgroundColor = "#fcfcfb"
 secondaryBackgroundColor = "#f2f1ee"
 textColor = "#0b0b0b"
 font = "sans serif"
+# Text of the orange, grey, green and red badges, alerts and metric deltas. Streamlit's
+# defaults are 3.11:1 to 4.45:1 on their badge backgrounds; these are 5.46:1 to 5.93:1.
+orangeTextColor = "#a14a00"
+grayTextColor = "#55575f"
+greenTextColor = "#0f6b2c"
+redTextColor = "#a3373a"
+# A visible edge on text inputs and selects, whose fill is only 1.10:1 against the page.
+# borderColor is 4.42:1 against the page; it also colours container borders and dividers.
+showWidgetBorder = true
+borderColor = "#767676"
 
 [client]
 toolbarMode = "viewer"

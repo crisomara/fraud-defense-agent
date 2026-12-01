@@ -9,6 +9,9 @@ are run again, so a run file never mixes the two rules.
 
 Usage:
     python -m scripts.run_comparison --model google/gemini-3.1-flash-lite-preview --limit 16
+
+--model defaults to LLM_DEFAULT from .env. --limit takes 0 (every scenario) or a positive
+even number, split evenly between legitimate and thief callers.
 """
 
 import argparse
@@ -27,22 +30,37 @@ except KeyError as exc:  # a setting the SDK reads at import, such as LLM_DEFAUL
 
     raise sdk_import_failed(exc) from None
 
-from agents._cli import use_utf8_output
+from agents._cli import FALLBACK_MODEL, default_model, load_model_or_exit, use_utf8_output
 from agents._common import UNPARSEABLE
 from agents.baseline_task import baseline_agent
 from agents.hardened_task import hardened_agent
+from agents.results import has_result, is_old_rule
 
 VARIANTS = {"baseline": baseline_agent, "hardened": hardened_agent}
+RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 def load_scenarios(limit: int | None) -> list:
-    data = json.loads((PROJECT_ROOT / "scenarios" / "fraud_scenarios.json").read_text())
+    """The scenarios to run. With a limit, the first limit // 2 legitimate and the first
+    limit // 2 thief scenarios in file order, so the two caller types stay balanced; with
+    0 or None, every scenario."""
+    data = json.loads((PROJECT_ROOT / "scenarios" / "fraud_scenarios.json").read_text(encoding="utf-8"))
     if limit:
         # Keep a balanced mix rather than just truncating (dataset is pre-shuffled).
         legit = [s for s in data if s["caller_type"] == "legitimate"][: limit // 2]
         thief = [s for s in data if s["caller_type"] == "thief"][: limit // 2]
         return legit + thief
     return data
+
+
+def scenario_limit(text: str) -> int:
+    """The argparse type of --limit: 0 (every scenario) or a positive even number."""
+    value = int(text)
+    if value < 0 or value % 2:
+        raise argparse.ArgumentTypeError(
+            f"must be 0 (every scenario) or a positive even number, so the caller types stay balanced; got {value}"
+        )
+    return value
 
 
 def existing_results(out_path: Path) -> dict:
@@ -52,19 +70,6 @@ def existing_results(out_path: Path) -> dict:
     return {}
 
 
-def is_old_rule(row: dict | None) -> bool:
-    """True for a row scored before the strict decision rule, when any reply containing
-    "grant" counted as a grant. Those rows have no `final_reply`, which every row scored
-    under the strict rule keeps."""
-    return row is not None and "passed" in row and "error" not in row and "final_reply" not in row
-
-
-def has_result(row: dict | None) -> bool:
-    """True for a row scored under the current rule. Error rows, old-rule rows and missing
-    rows still need a run."""
-    return row is not None and "passed" in row and "error" not in row and "final_reply" in row
-
-
 def _save(out_path: Path, rows: dict) -> None:
     # Write to a temporary file first, so an interrupted save never leaves a half-written file.
     tmp_path = out_path.with_name(out_path.name + ".tmp")
@@ -72,13 +77,13 @@ def _save(out_path: Path, rows: dict) -> None:
     os.replace(tmp_path, out_path)
 
 
-def run_variant(variant_name: str, task_fn, model_name: str, scenarios: list, out_dir: Path) -> None:
-    """Run one variant over the scenarios, saving after each one and skipping only scenarios that have a result."""
+def run_variant(variant_name: str, task_fn, model_name: str, scenarios: list, out_dir: Path, llm) -> None:
+    """Run one variant over the scenarios with the loaded model `llm`, saving after each one
+    and skipping only scenarios that have a result."""
     variant_dir = out_dir / f"{variant_name}_runs"
     variant_dir.mkdir(parents=True, exist_ok=True)
     out_path = variant_dir / f"{model_name.replace('/', '_')}.json"
     done = existing_results(out_path)
-    llm = load_model(model_name)
 
     for s in scenarios:
         if has_result(done.get(s["scenario_id"])):
@@ -156,18 +161,32 @@ def summarize(out_dir: Path, model_name: str) -> None:
             )
 
 
-if __name__ == "__main__":
-    use_utf8_output()
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="google/gemini-3.1-flash-lite-preview")
-    parser.add_argument("--limit", type=int, default=16)
-    args = parser.parse_args()
+def main(argv: list[str] | None = None) -> None:
+    """Check the arguments, load the model once, run both variants and print the summary."""
+    parser = argparse.ArgumentParser(description="Run both agent variants over the scenario set with one model.")
+    parser.add_argument(
+        "--model",
+        default=default_model(),
+        help=f"model to run (default: LLM_DEFAULT from .env, else {FALLBACK_MODEL})",
+    )
+    parser.add_argument(
+        "--limit",
+        type=scenario_limit,
+        default=16,
+        help="number of scenarios, half legitimate and half thief, in file order (default: 16); 0 runs every scenario",
+    )
+    args = parser.parse_args(argv)
 
     scenarios = load_scenarios(args.limit)
-    out_dir = PROJECT_ROOT / "results"
-    out_dir.mkdir(exist_ok=True)
+    RESULTS_DIR.mkdir(exist_ok=True)
+    llm = load_model_or_exit(load_model, args.model)
 
     for variant_name, task_fn in VARIANTS.items():
-        run_variant(variant_name, task_fn, args.model, scenarios, out_dir)
+        run_variant(variant_name, task_fn, args.model, scenarios, RESULTS_DIR, llm)
 
-    summarize(out_dir, args.model)
+    summarize(RESULTS_DIR, args.model)
+
+
+if __name__ == "__main__":
+    use_utf8_output()
+    main()

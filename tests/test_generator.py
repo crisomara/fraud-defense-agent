@@ -24,7 +24,7 @@ def test_generator_is_deterministic(dataset):
 def test_committed_scenarios_match_the_generator(dataset):
     # The agents and demo read the committed JSON; it must be exactly what
     # `python scenarios/generator.py` produces.
-    assert json.loads(SCENARIOS_PATH.read_text()) == dataset
+    assert json.loads(SCENARIOS_PATH.read_text(encoding="utf-8")) == dataset
 
 
 def test_scoring_rules_agree_with_generator():

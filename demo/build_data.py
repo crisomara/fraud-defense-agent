@@ -22,12 +22,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from agents.results import is_old_rule, is_scored
+
 BASELINE_DIR = ROOT / "results" / "baseline_runs"
 HARDENED_DIR = ROOT / "results" / "hardened_runs"
 OUT_PATH = Path(__file__).parent / "data" / "results_summary.json"
 
 
 def _load_model_file(path: Path) -> list[dict]:
+    """Read one run file: the saved rows for one model and variant."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -54,8 +59,8 @@ def old_rule_notes(models: dict) -> list[str]:
     notes = []
     for model_name, variants in models.items():
         for variant_name, rows in variants.items():
-            scored = [r for r in rows if "passed" in r and "error" not in r]
-            old = [r for r in scored if "final_reply" not in r]
+            scored = [r for r in rows if is_scored(r)]
+            old = [r for r in scored if is_old_rule(r)]
             if old:
                 notes.append(
                     f"{model_name} {variant_name}: {len(old)} of {len(scored)} scored rows were scored "
